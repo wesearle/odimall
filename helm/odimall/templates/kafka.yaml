@@ -1,3 +1,62 @@
+{{- /*
+ZooKeeper + Kafka.
+
+Both keep state on PersistentVolumeClaims (see kafka.persistence /
+zookeeper.persistence in values.yaml). ZooKeeper (cluster metadata, broker
+registration, topic list) and Kafka (log data, meta.properties) must be
+persisted together: if only one side loses state after a restart they disagree
+("client has seen zxid 0x9f our last zxid is 0x0") and the broker never becomes
+reachable on :9092.
+
+Deployments use strategy Recreate because EBS volumes are ReadWriteOnce and a
+RollingUpdate would deadlock waiting for the old pod to release the volume.
+
+Do NOT `kubectl rollout restart` these in a scheduled job.
+*/ -}}
+{{- if .Values.zookeeper.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: zookeeper-pvc
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: zookeeper
+    app.kubernetes.io/part-of: odimall
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.zookeeper.persistence.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.zookeeper.persistence.size }}
+---
+{{- end }}
+{{- if .Values.kafka.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kafka-pvc
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: kafka
+    app.kubernetes.io/part-of: odimall
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with .Values.kafka.persistence.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.kafka.persistence.size }}
+---
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,6 +67,8 @@ metadata:
     app.kubernetes.io/part-of: odimall
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: zookeeper
@@ -17,6 +78,8 @@ spec:
         app: zookeeper
         app.kubernetes.io/part-of: odimall
     spec:
+      securityContext:
+        fsGroup: 1000
       containers:
         - name: zookeeper
           image: confluentinc/cp-zookeeper:7.5.0
@@ -29,6 +92,13 @@ spec:
               value: "2000"
             - name: KAFKA_HEAP_OPTS
               value: "-Xmx256m -Xms128m"
+          volumeMounts:
+            - name: zookeeper-data
+              mountPath: /var/lib/zookeeper/data
+              subPath: data
+            - name: zookeeper-data
+              mountPath: /var/lib/zookeeper/log
+              subPath: log
           resources:
             requests:
               memory: "256Mi"
@@ -36,6 +106,14 @@ spec:
             limits:
               memory: "512Mi"
               cpu: "250m"
+      volumes:
+        - name: zookeeper-data
+          {{- if .Values.zookeeper.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: zookeeper-pvc
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
 
 ---
 apiVersion: v1
@@ -63,6 +141,8 @@ metadata:
     app.kubernetes.io/part-of: odimall
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: kafka
@@ -72,6 +152,8 @@ spec:
         app: kafka
         app.kubernetes.io/part-of: odimall
     spec:
+      securityContext:
+        fsGroup: 1000
       containers:
         - name: kafka
           image: confluentinc/cp-kafka:7.5.0
@@ -80,6 +162,10 @@ spec:
           command: ["/bin/bash", "-c"]
           args:
             - |
+              echo "Waiting for ZooKeeper (zookeeper:2181)..."
+              until (echo > /dev/tcp/zookeeper/2181) >/dev/null 2>&1; do
+                sleep 2
+              done
               cat > /etc/kafka/kafka.properties <<EOF
               broker.id=1
               listeners=PLAINTEXT://0.0.0.0:9092
@@ -118,6 +204,7 @@ spec:
           volumeMounts:
             - name: kafka-data
               mountPath: /var/lib/kafka/data
+              subPath: data
           resources:
             requests:
               memory: "512Mi"
@@ -128,7 +215,12 @@ spec:
 
       volumes:
         - name: kafka-data
+          {{- if .Values.kafka.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: kafka-pvc
+          {{- else }}
           emptyDir: {}
+          {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -145,6 +237,8 @@ spec:
     - port: 9092
       targetPort: 9092
 ---
+# Topic creation runs as a Helm hook so it re-runs on every install AND
+# upgrade (not just once, 174 days ago). --if-not-exists keeps it idempotent.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -153,6 +247,10 @@ metadata:
   labels:
     app: kafka-topic-init
     app.kubernetes.io/part-of: odimall
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "10"
+    helm.sh/hook-delete-policy: before-hook-creation
 spec:
   backoffLimit: 5
   template:
@@ -183,3 +281,48 @@ spec:
 
               echo "Topics created successfully:"
               kafka-topics --bootstrap-server kafka:9092 --list
+---
+# Self-healing: re-create any missing topics (e.g. order-events-dlq after a
+# broker/ZooKeeper reset). --if-not-exists makes this a no-op when healthy.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: kafka-topic-reconcile
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: kafka-topic-reconcile
+    app.kubernetes.io/part-of: odimall
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        metadata:
+          labels:
+            app: kafka-topic-reconcile
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: kafka-topic-reconcile
+              image: confluentinc/cp-kafka:7.5.0
+              command:
+                - /bin/bash
+                - -c
+                - |
+                  set -e
+                  kafka-broker-api-versions --bootstrap-server kafka:9092 >/dev/null 2>&1 || { echo "Kafka not reachable, skipping"; exit 0; }
+                  kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists \
+                    --topic order-events --partitions 3 --replication-factor 1
+                  kafka-topics --bootstrap-server kafka:9092 --create --if-not-exists \
+                    --topic order-events-dlq --partitions 1 --replication-factor 1
+              resources:
+                requests:
+                  memory: "128Mi"
+                  cpu: "50m"
+                limits:
+                  memory: "384Mi"

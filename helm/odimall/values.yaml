@@ -19,6 +19,23 @@ mysql:
     # Leave empty to use the cluster's default StorageClass.
     storageClassName: ""
 
+# ZooKeeper + Kafka storage. Persist BOTH (or neither): if only one loses state
+# on restart they fall out of sync and Kafka stops accepting connections.
+# Set persistence.enabled=false on both for ephemeral emptyDir (throwaway demos).
+zookeeper:
+  persistence:
+    enabled: true
+    size: 1Gi
+    # Leave empty to use the cluster's default StorageClass.
+    storageClassName: ""
+
+kafka:
+  persistence:
+    enabled: true
+    size: 5Gi
+    # Leave empty to use the cluster's default StorageClass.
+    storageClassName: ""
+
 rum:
   enabled: false
   endpoint: ""
