@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: php-app
+  namespace: odimall
+  labels:
+    app: php-app
+    app.kubernetes.io/part-of: odimall
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: php-app
+  template:
+    metadata:
+      labels:
+        app: php-app
+        app.kubernetes.io/part-of: odimall
+    spec:
+      containers:
+        - name: php-app
+          image: wsearle/odimall:php-ebpf-detect
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: EGRESS_HOST
+              value: "1.1.1.1"
+            - name: EGRESS_URL
+              value: "http://1.1.1.1/"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "50m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: php-app
+  namespace: odimall
+  labels:
+    app: php-app
+    app.kubernetes.io/part-of: odimall
+spec:
+  selector:
+    app: php-app
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

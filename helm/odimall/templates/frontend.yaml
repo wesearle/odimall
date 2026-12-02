@@ -37,6 +37,8 @@ spec:
 {{- else }}
               value: "http://api-gateway:8081"
 {{- end }}
+            - name: PHP_HARNESS_URL
+              value: {{ .Values.phpHarnessUrl | default "http://php-app:80" | quote }}
 {{- if or .Values.rum.enabled .Values.rumEnabled }}
             - name: RUM_ENABLED
               value: "true"

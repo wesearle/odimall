@@ -119,13 +119,14 @@ kubectl apply \
   -f payment-service.yaml \
   -f shipping-service.yaml \
   -f inventory-service.yaml \
-  -f notification-service.yaml
+  -f notification-service.yaml \
+  -f php-ebpf-detect.yaml
 
 echo ""
 echo "Waiting for all microservice pods to be ready..."
 for svc in frontend api-gateway product-service cart-service user-service \
            auth-service order-service payment-service shipping-service inventory-service \
-           notification-service; do
+           notification-service php-app; do
   echo "  Waiting for $svc..."
   wait_for_deployment "$svc" 120s
 done
@@ -163,3 +164,7 @@ echo "    kubectl logs -n odimall deployment/load-generator -f | grep -E '\\[att
 echo "  Remediate the SQL injection (parameterized queries) to show the 'after':"
 echo "    kubectl set env -n odimall deployment/auth-service AUTH_SECURE_QUERIES=true"
 echo "    kubectl rollout restart deployment/auth-service -n odimall"
+echo ""
+echo "PHP runtime detection demo (Red Team console):"
+echo "  Open Red Team → Run PHP runtime detect (GET /lab/php/demo/post-exploit → php-app)."
+echo "  Service: php-app (image wsearle/odimall:php-ebpf-detect). Instrument it in Odigos for Insights."
