@@ -2,7 +2,7 @@
 set -e
 
 REGISTRY="wsearle/odimall"
-SERVICES=(frontend api-gateway product-service cart-service user-service auth-service order-service payment-service shipping-service inventory-service notification-service load-generator)
+SERVICES=(frontend api-gateway product-service cart-service user-service auth-service order-service payment-service shipping-service inventory-service notification-service load-generator php-ebpf-detect)
 
 echo "=== OdiMall Docker Build & Push ==="
 echo "Registry: $REGISTRY"

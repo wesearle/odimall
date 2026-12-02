@@ -1,0 +1,14 @@
+# Ensure Odigos instruments the PHP runtime-detection demo workload.
+apiVersion: odigos.io/v1alpha1
+kind: Source
+metadata:
+  name: instrument-php-app
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: odimall
+spec:
+  disableInstrumentation: false
+  workload:
+    kind: Deployment
+    name: php-app
+    namespace: {{ .Release.Namespace }}
