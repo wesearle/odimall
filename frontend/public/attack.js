@@ -22,6 +22,12 @@
     'X-OdiMall-Attack': 'redteam-console',
   };
 
+  // PHP runtime-detection demo (BFF → php-app).
+  const PHP_ANOMALY_HEADERS = {
+    'X-OdiMall-Origin': 'anomalous',
+    'X-OdiMall-Attack': 'redteam-php-runtime',
+  };
+
   const DUMP_PAYLOAD = "' OR '1'='1";
   const effectiveSql = (username) =>
     `SELECT id, username, email, role, password_hash FROM users WHERE username = '${username}' LIMIT 100`;
@@ -77,6 +83,17 @@
     window.location.reload();
   }
 
+  async function phpRuntimeDetect() {
+    // Unique path each click → new Insights transaction / guardrail finding.
+    const runId = `rt${Date.now().toString(36)}`;
+    const res = await fetch(`/lab/php/demo/post-exploit/${runId}`, {
+      method: 'GET',
+      headers: { ...PHP_ANOMALY_HEADERS },
+    });
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data, runId };
+  }
+
   /* =========================================================================
    * 1) window.odimall — DevTools / inspect-tab API
    * ========================================================================= */
@@ -87,11 +104,13 @@
       console.log('%c  odimall.dump()%c            — SQL-injection credential dump (steal every account)', 'color:#8b5cf6', '');
       console.log('%c  odimall.loginAs("alice")%c  — hijack a session as any stolen user (no password)', 'color:#8b5cf6', '');
       console.log('%c  odimall.enter("alice")%c    — hijack + walk into the storefront as that user', 'color:#8b5cf6', '');
+      console.log('%c  odimall.phpRuntime()%c      — PHP-FPM post-compromise runtime signals (eBPF detect demo)', 'color:#8b5cf6', '');
       console.log('%c  odimall.whoami()%c          — show the current (possibly stolen) session', 'color:#8b5cf6', '');
       console.log('%c  odimall.panel()%c           — open the guided Red Team panel', 'color:#8b5cf6', '');
       console.log('%c  odimall.logout()%c          — drop the session', 'color:#8b5cf6', '');
-      return '☠  every call hits the real vulnerable endpoint — watch the traces in Odigos';
+      return '☠  every call hits a real demo endpoint — watch traces / Insights in Odigos';
     },
+    phpRuntime: phpRuntimeDetect,
     async dump() {
       const r = await dump();
       console.log('%c[phase 1] SQL injection — credential dump', 'color:#ff6b6b;font-weight:bold');
@@ -173,6 +192,14 @@
           <p>Use the hijacked session to enter the storefront as the victim.</p>
           <button class="rt-btn rt-go" id="rtEnterBtn" type="button" disabled>Enter storefront as victim</button>
         </section>
+
+        <section class="rt-step" data-step="php">
+          <h3><span class="rt-num">PHP</span> Post-compromise runtime signals</h3>
+          <p>Calls the PHP-FPM demo service. It runs a fixed, benign sequence (<code>id</code>, read <code>/etc/passwd</code>, <code>/bin/sh -c</code>, outbound <code>curl</code>) so an eBPF agent can detect process exec, sensitive-file read, shell spawn, and unexpected egress.</p>
+          <div class="rt-code"><span class="rt-label">endpoint</span><code>GET /lab/php/demo/post-exploit/&lt;run-id&gt;</code></div>
+          <button class="rt-btn rt-danger" id="rtPhpRuntimeBtn" type="button">Run PHP runtime detect →</button>
+          <div id="rtPhpResult" class="rt-result" style="display:none"></div>
+        </section>
       </div>`;
     document.body.appendChild(el);
 
@@ -182,6 +209,7 @@
     el.querySelector('#rtDumpSql').textContent = effectiveSql(DUMP_PAYLOAD);
     el.querySelector('#rtDumpBtn').addEventListener('click', onDump);
     el.querySelector('#rtEnterBtn').addEventListener('click', enterStorefront);
+    el.querySelector('#rtPhpRuntimeBtn').addEventListener('click', onPhpRuntime);
     return el;
   }
 
@@ -264,6 +292,41 @@
   function unlockStep(n) {
     const s = panelEl.querySelector(`.rt-step[data-step="${n}"]`);
     if (s) s.classList.remove('rt-locked');
+  }
+
+  async function onPhpRuntime() {
+    const btn = panelEl.querySelector('#rtPhpRuntimeBtn');
+    const out = panelEl.querySelector('#rtPhpResult');
+    btn.disabled = true;
+    btn.textContent = 'Running…';
+    out.style.display = 'block';
+    out.innerHTML = `<div class="rt-pending">Calling PHP-FPM /demo/post-exploit…</div>`;
+    try {
+      const r = await phpRuntimeDetect();
+      const ok = r.status >= 200 && r.status < 300 && r.data && r.data.ok !== false;
+      if (!ok) {
+        out.innerHTML = `<div class="rt-fail">HTTP ${esc(r.status)} — ${esc(JSON.stringify(r.data))}. Is <code>php-app</code> up?</div>`;
+        return;
+      }
+      const steps = Array.isArray(r.data.steps) ? r.data.steps : [];
+      const rows = steps.map((s) => `
+        <tr>
+          <td class="rt-mono">${esc(s.label)}</td>
+          <td class="rt-mono">${esc(s.command)}</td>
+          <td>${esc(s.exit_code)}</td>
+        </tr>`).join('');
+      out.innerHTML = `
+        <div class="rt-win">✓ PHP runtime sequence executed — watch Insights for a new <code>php-app</code> finding on this run.</div>
+        <div class="rt-code"><span class="rt-label">run</span><code>${esc(r.runId || r.data.run_id || '')}</code></div>
+        <div class="rt-code"><span class="rt-label">egress</span><code>${esc(r.data.egress_url || '')}</code></div>
+        <table class="rt-table"><thead><tr><th>signal</th><th>command</th><th>exit</th></tr></thead><tbody>${rows}</tbody></table>
+        <div class="rt-anom">signals: process exec · /etc/passwd read · /bin/sh spawn · outbound curl</div>`;
+    } catch (err) {
+      out.innerHTML = `<div class="rt-fail">Trigger failed: ${esc(err && err.message ? err.message : err)}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Run PHP runtime detect →';
+    }
   }
 
   /* =========================================================================

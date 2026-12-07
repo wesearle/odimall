@@ -1303,6 +1303,16 @@ body.auth-locked { overflow: hidden; }
 }
 .auth-redteam:hover { opacity: 1; text-decoration: underline; }
 
+.rt-php-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+.rt-php-actions .rt-btn {
+  flex: 1 1 140px;
+}
+
 /* ===== Red Team panel ===== */
 .rt-panel {
   position: fixed;

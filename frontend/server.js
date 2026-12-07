@@ -11,6 +11,8 @@ const { createProxyMiddleware } = require('http-proxy-middleware');
 const app = express();
 const PORT = process.env.PORT || 8080;
 const API_GATEWAY_URL = process.env.API_GATEWAY_URL || 'https://api-gateway:8081';
+// Red Team → PHP runtime detection demo (php-app /demo/post-exploit).
+const PHP_HARNESS_URL = process.env.PHP_HARNESS_URL || 'http://php-app:80';
 const RUM_ENABLED = String(process.env.RUM_ENABLED || '').toLowerCase() === 'true';
 const RUM_PROXY_TARGET = process.env.RUM_PROXY_TARGET || 'http://127.0.0.1:9998';
 const CLICKSTACK_ENABLED = String(process.env.CLICKSTACK_ENABLED || '').toLowerCase() === 'true';
@@ -112,6 +114,27 @@ app.use('/api', createProxyMiddleware({
   }
 }));
 
+// Red Team → PHP-FPM detection demo.
+// Browser: /lab/php/demo/post-exploit → php-app
+app.use('/lab/php', createProxyMiddleware({
+  target: PHP_HARNESS_URL,
+  changeOrigin: true,
+  pathRewrite: { '^/lab/php': '' },
+  onProxyReq(proxyReq, req) {
+    forwardTraceContext(proxyReq, req);
+    proxyReq.setHeader('X-OdiMall-Origin', req.headers['x-odimall-origin'] || 'anomalous');
+    proxyReq.setHeader('X-OdiMall-Attack', req.headers['x-odimall-attack'] || 'redteam-php-runtime');
+  },
+  onError(err, req, res) {
+    console.error(`PHP lab proxy error: ${err.message}`);
+    res.status(502).json({
+      ok: false,
+      error: 'php_app_unavailable',
+      hint: 'Is php-app running in the odimall namespace and reachable from the frontend?',
+    });
+  },
+}));
+
 if (RUM_ENABLED) {
   app.use('/faro', createProxyMiddleware({
     target: RUM_PROXY_TARGET,
@@ -172,7 +195,12 @@ app.get('/style.css', (req, res) => {
 app.use(express.static(PUBLIC_DIR, { index: false }));
 
 app.get('*', (req, res) => {
-  if (req.path.startsWith('/api') || req.path.startsWith('/faro') || req.path.startsWith('/clickstack')) {
+  if (
+    req.path.startsWith('/api')
+    || req.path.startsWith('/lab/')
+    || req.path.startsWith('/faro')
+    || req.path.startsWith('/clickstack')
+  ) {
     return res.status(404).send('Not found');
   }
   const q = publicAssetQuery();
@@ -188,6 +216,7 @@ app.get('*', (req, res) => {
 app.listen(PORT, () => {
   console.log(`Frontend server running on port ${PORT}`);
   console.log(`Proxying /api/* → ${API_GATEWAY_URL}`);
+  console.log(`Proxying /lab/php/* → ${PHP_HARNESS_URL}`);
   if (String(API_GATEWAY_URL).toLowerCase().startsWith('https://')) {
     const ca = process.env.NODE_EXTRA_CA_CERTS || '(not set)';
     console.log(`API gateway TLS: verifying with NODE_EXTRA_CA_CERTS=${ca}`);

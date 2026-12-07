@@ -28,6 +28,9 @@ spec:
               value: "https://api-gateway:8081"
             - name: NODE_EXTRA_CA_CERTS
               value: "/etc/odimall/tls/ca.crt"
+            # Red Team → PHP runtime detection demo
+            - name: PHP_HARNESS_URL
+              value: "http://php-app:80"
           volumeMounts:
             - name: tls-ca
               mountPath: /etc/odimall/tls

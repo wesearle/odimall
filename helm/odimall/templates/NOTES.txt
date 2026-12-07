@@ -5,10 +5,11 @@ Access the UI:
   open http://localhost:8080
 
 ================================================================================
-1) Odigos — all microservices (including frontend BFF)
+1) Odigos — all microservices (including frontend BFF + php-app)
 ================================================================================
 Ensure the **odimall** namespace (or each Deployment) is marked for instrumentation in the Odigos UI.
 The frontend is no longer excluded by Helm; Odigos eBPF + Node agent should show **frontend** spans.
+Helm also creates an Odigos Source for **php-app** (PHP runtime-detection Red Team demo).
 
 If an old **exclude-frontend** Source still exists, delete it:
   kubectl delete source exclude-frontend -n {{ .Release.Namespace }} --ignore-not-found
@@ -58,6 +59,14 @@ Langfuse is disabled on product-service.
 {{- end }}
 
 Helm only creates placeholder Secrets on first install; `helm upgrade --reuse-values` will not overwrite patched keys.
+
+================================================================================
+3b) PHP runtime detection (Red Team console)
+================================================================================
+Workload **php-app** ships with the chart (image wsearle/odimall:php-ebpf-detect).
+In the storefront: open Red Team → **Run PHP runtime detect** (benign post-compromise
+signals: process exec, /etc/passwd read, shell spawn, egress). Watch Insights after
+Odigos has instrumented php-app.
 
 ================================================================================
 4) Rapid River Kayak Kafka ERROR (notification-service agent demo)
